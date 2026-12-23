@@ -150,3 +150,5 @@ button.card:not(:disabled):active{transform:scale(.97)}.card:not(.off):hover{bor
 @media(max-height:480px){#account.board{padding:2px 0}#account.board .sheetbox{padding-bottom:34px}#account.board .in{padding-top:12px;gap:2px}.rows{max-height:48vh;gap:3px}.rows li{min-height:29px;padding-block:0}#account.board .dim{font-size:15px}#account.board .alink{min-height:26px;padding-block:0}}
 
 #panel .sheetbox .in .slant svg{position:static;width:1.35em;height:1.35em;vertical-align:-.3em;margin:0 .2em 0 .45em;display:inline-block}
+#account .spam{background:var(--yellow);color:#2a1036;text-shadow:none;border-radius:6px;padding:8px 14px;font-size:19px;max-width:460px}#account .spam b{font-size:22px;display:block}
+@media(max-height:500px){#account .spam{padding:4px 12px;font-size:16px;max-width:none}#account .spam b{font-size:17px;display:inline}}
