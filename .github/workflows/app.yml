@@ -1,0 +1,47 @@
+name: Android app
+on: { push: { branches: [app] } }
+permissions: { contents: read }
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - name: Pack the font (Barlow Condensed, open licence) for offline play
+        run: |
+          mkdir -p www/fonts f && npm pack --silent @fontsource/barlow-condensed@5 && tar xzf fontsource-*.tgz -C f && cp f/package/LICENSE www/fonts/
+          for w in 600 700 800; do cp f/package/files/barlow-condensed-latin-$w-normal.woff2 www/fonts/$w.woff2; echo "@font-face{font-family:\"Barlow Condensed\";font-weight:$w;font-display:block;src:url($w.woff2) format(\"woff2\")}" >> www/fonts/fonts.css; done
+          rm -rf f fontsource-*.tgz
+      - name: Android parts
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0" > /dev/null
+      - name: Build and sign
+        env: { KEY_FILE: "${{ secrets.SIGNING_KEY }}", KEY_PASS: "${{ secrets.SIGNING_PASS }}", VERSION: "${{ github.run_number }}" }
+        run: |
+          export KEY="$RUNNER_TEMP/key.p12"; echo "$KEY_FILE" | base64 -d > "$KEY"; ./build.sh; rm "$KEY"
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: out/vaffodil-rumble.apk }
+  try:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { api: [29, 34] } }
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: apk }
+      - name: Start a phone, install the game and play a little
+        run: |
+          sudo chmod 666 /dev/kvm; T="$ANDROID_HOME/cmdline-tools/latest/bin"; I="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          yes | $T/sdkmanager "$I" emulator platform-tools > /dev/null; export PATH="$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator"
+          echo no | $T/avdmanager create avd -n p -k "$I" -d pixel_5 > /dev/null; mkdir s
+          emulator -avd p -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > s/emulator.txt 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 15
+          shot() { adb exec-out screencap -p > s/$1.png; adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" | sed "s/^/$1: /"; }
+          adb logcat -c; adb install vaffodil-rumble.apk; adb shell dumpsys package com.vaffodil.rumble | grep -m1 versionName
+          adb shell am start -W -n com.vaffodil.rumble/.MainActivity; sleep 60; shot 1-start
+          adb shell wm size; adb shell input keyevent BACK; sleep 6; shot 2-back-leaves
+          adb shell svc wifi disable; adb shell svc data disable; adb shell am force-stop com.vaffodil.rumble; adb shell am start -W -n com.vaffodil.rumble/.MainActivity; sleep 45; shot 3-offline
+          adb logcat -d | grep -E "chromium|AndroidRuntime|vaffodil" | tail -60 > s/log.txt; grep -E "FATAL|CONSOLE" s/log.txt || echo "no errors in the log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "phone-${{ matrix.api }}", path: s }
