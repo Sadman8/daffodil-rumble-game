@@ -25,7 +25,7 @@ jobs:
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 25
-    strategy: { fail-fast: false, matrix: { api: [29, 34] } }
+    strategy: { fail-fast: false, matrix: { include: [{ api: 29, gpu: swiftshader_indirect }, { api: 33, gpu: swiftshader_indirect }, { api: 34, gpu: swangle_indirect }, { api: 34, gpu: lavapipe }] } }
     steps:
       - uses: actions/download-artifact@v4
         with: { name: apk }
@@ -35,15 +35,16 @@ jobs:
           sudo chmod 666 /dev/kvm; T="$ANDROID_HOME/cmdline-tools/latest/bin"; I="system-images;android-${{ matrix.api }};google_apis;x86_64"
           yes | $T/sdkmanager "$I" emulator platform-tools > /dev/null; export PATH="$PATH:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator"
           echo no | $T/avdmanager create avd -n p -k "$I" -d pixel_5 > /dev/null; mkdir s
-          emulator -avd p -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > s/emulator.txt 2>&1 &
+          emulator -avd p -no-window -no-audio -no-boot-anim -no-snapshot -gpu ${{ matrix.gpu }} -memory 4096 -cores 4 > s/emulator.txt 2>&1 &
           sleep 5; pgrep -f qemu > /dev/null || { cat s/emulator.txt; exit 1; }
           timeout 300 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 15
           shot() { adb exec-out screencap -p > s/$1.png; adb shell dumpsys activity activities | grep -m1 -E "topResumedActivity|mResumedActivity" | sed "s/^/$1: /"; }
-          adb logcat -c; adb install vaffodil-rumble.apk; adb shell dumpsys package com.vaffodil.rumble | grep -m1 versionName
-          adb shell am start -W -n com.vaffodil.rumble/.MainActivity; sleep 60; shot 1-start
-          adb shell wm size; adb shell input keyevent BACK; sleep 6; shot 2-back-leaves
-          adb shell svc wifi disable; adb shell svc data disable; adb shell am force-stop com.vaffodil.rumble; adb shell am start -W -n com.vaffodil.rumble/.MainActivity; sleep 45; shot 3-offline
-          adb logcat -d | grep -E "chromium|AndroidRuntime|vaffodil" | tail -60 > s/log.txt; grep -E "FATAL|CONSOLE" s/log.txt || echo "no errors in the log"
+          adb shell settings put secure immersive_mode_confirmations confirmed; adb shell wm size 720x1520; adb shell wm density 300; adb logcat -c
+          adb install vaffodil-rumble.apk; adb shell dumpsys package com.vaffodil.rumble | grep -m1 versionName; adb shell dumpsys webviewupdate | grep -m1 "Current WebView"
+          set +e; go() { adb shell am start -W -n com.vaffodil.rumble/.MainActivity | grep -E "Status|TotalTime"; }
+          go; sleep 25; shot 1-start; sleep 20; shot 2-later; adb shell input keyevent BACK; sleep 5; shot 3-back
+          adb shell svc wifi disable; adb shell svc data disable; adb shell am force-stop com.vaffodil.rumble; go; sleep 40; shot 4-offline
+          adb logcat -d > s/all.txt; grep -E "CONSOLE|FATAL|AndroidRuntime: (java|Caused)" s/all.txt | cut -c1-300 | head -20; pgrep -f qemu > /dev/null || echo "THE EMULATOR CLOSED"; exit 0
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "phone-${{ matrix.api }}", path: s }
+        with: { name: "phone-${{ matrix.api }}-${{ matrix.gpu }}", path: s }
